@@ -90,7 +90,7 @@ TPM signing (`HL_INFO_DEV_SIGNED` + `HL_INFO_SECURED_ATTESTATION`) dominates sin
       "cores": { ... },
       "plls": [ ... ],
       "memory": { ... },
-      "hwmon": { ... },
+      "sensors": { ... },
       "eeprom": { ... },
       "firmware": { ... },
       "security": { "pcrs_hex": [ ... ], ... },

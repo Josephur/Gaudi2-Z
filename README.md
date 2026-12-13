@@ -15,6 +15,36 @@ It ships as a **single ~780 KiB static-style binary** combining:
 
 ---
 
+## Screenshots
+
+### ASIC Overview (Dark Theme)
+
+![Gaudi2-Z ASIC Overview](docs/screenshots/asic-dark.png)
+
+### Silicon Binning & Physical 4-DCORE Die Map
+
+![Gaudi2-Z Silicon Binning and Physical Die Map](docs/screenshots/binning-die.png)
+
+### Multi-Unit Fleet Overview (Classic CPU-Z Light Theme)
+
+![Gaudi2-Z Multi-Unit Fleet Overview in Classic Light Theme](docs/screenshots/fleet-classic.png)
+
+<details>
+<summary><strong>More screenshots: Clocks &amp; PLLs, Sensors &amp; Power (22 temps / 33 voltages / 7 currents), PCIe &amp; 24-Port RoCE Matrix</strong></summary>
+
+#### Clocks & All 12 Hardware PLL Domains
+![Gaudi2-Z Clocks and 12 Hardware PLLs](docs/screenshots/clocks-plls.png)
+
+#### Sensors, Thermal Headroom, Voltage Rails & On-Die PVT Monitors
+![Gaudi2-Z Sensors and Power Telemetry](docs/screenshots/sensors-power.png)
+
+#### PCIe Link / BARs / AER & 24-Port RoCE Fabric Matrix
+![Gaudi2-Z PCIe and 24-Port RoCE Matrix](docs/screenshots/pcie-roce.png)
+
+</details>
+
+---
+
 ## Highlights
 
 - **Non-exclusive & workload-safe:** Reads exclusively through the non-exclusive control node (`/dev/accel/accel_controlD*` or `/dev/hl_controlD*`) and read-only `sysfs`. Safe to run alongside active training or inference workloads owning `/dev/accel/accelN`.
@@ -126,6 +156,21 @@ If any primary bit (`0..23` for TPC, `0..8` for VDEC) is set while the spare bit
 
 - [`docs/BINNING.md`](docs/BINNING.md) — Gaudi 2 silicon binning, spare substitution, firmware vs. driver mask precedence, and physical die layout
 - [`docs/TELEMETRY_API.md`](docs/TELEMETRY_API.md) — Kernel `DRM_IOCTL_HL_INFO` opcodes, `struct cpucp_info`, EEPROM FRU/CRC-32 format, FDT version tree, `hwmon` mapping, and JSON/HTTP API details
+
+## Regenerating Release Screenshots
+
+Before tagging a release, regenerate sanitized screenshots (automatically stripping production serial numbers and site-local hostnames, with built-in leak verification):
+
+```bash
+# Live capture + headless Chromium/Playwright render into docs/screenshots/
+python3 scripts/generate-screenshots.py
+
+# Or from an existing `gaudi2-z --html` snapshot (with optional MAC/fuse redaction):
+python3 scripts/generate-screenshots.py --input snapshot.html --redact-macs
+
+# Or emit sanitized HTML views only (for external headless rendering):
+python3 scripts/generate-screenshots.py --html-only --html-dir /tmp/gaudi2z-shots
+```
 
 ---
 
