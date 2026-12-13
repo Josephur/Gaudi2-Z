@@ -1,0 +1,6 @@
+/target/
+*.html
+*.json
+*.swp
+*~
+.DS_Store

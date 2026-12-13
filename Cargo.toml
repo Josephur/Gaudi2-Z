@@ -1,0 +1,20 @@
+[workspace]
+
+[package]
+name = "gaudi2-z"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.87"
+description = "CPU-Z style hardware, firmware, binning, sensor, PCIe, and network inspector for Intel/Habana Gaudi 2 accelerators (multi-unit)"
+repository = "https://github.com/Josephur/Gaudi2-Z"
+readme = "README.md"
+keywords = ["gaudi2", "habana", "accelerator", "hardware", "telemetry"]
+categories = ["command-line-utilities", "hardware-support"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 2
+lto = true
+strip = true
