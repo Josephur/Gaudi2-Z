@@ -43,6 +43,10 @@ It ships as a **single ~780 KiB static-style binary** combining:
 
 </details>
 
+### Interactive Terminal UI (`--tui`)
+
+![Gaudi2-Z Interactive TUI](docs/screenshots/tui-binning.png)
+
 ---
 
 ## Highlights
@@ -169,14 +173,14 @@ If any primary bit (`0..23` for TPC, `0..8` for VDEC) is set while the spare bit
 
 ## Regenerating Release Screenshots
 
-Before tagging a release, regenerate sanitized screenshots (automatically stripping production serial numbers and site-local hostnames, with built-in leak verification):
+Before tagging a release, regenerate all sanitized Web UI and interactive TUI screenshots (automatically stripping production serial numbers and site-local hostnames, capturing a live PTY frame from `gaudi2-z --tui`, with built-in leak verification):
 
 ```bash
-# Live capture + headless Chromium/Playwright render into docs/screenshots/
+# Live capture (6 Web UI tabs + interactive TUI) -> docs/screenshots/
 python3 scripts/generate-screenshots.py
 
-# Or from an existing `gaudi2-z --html` snapshot (with optional MAC/fuse redaction):
-python3 scripts/generate-screenshots.py --input snapshot.html --redact-macs
+# Or from an existing `gaudi2-z --html` snapshot (with optional MAC/fuse redaction or custom TUI tab):
+python3 scripts/generate-screenshots.py --input snapshot.html --tui-tab binning --redact-macs
 
 # Or emit sanitized HTML views only (for external headless rendering):
 python3 scripts/generate-screenshots.py --html-only --html-dir /tmp/gaudi2z-shots

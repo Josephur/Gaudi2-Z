@@ -21,12 +21,20 @@ from __future__ import annotations
 
 import argparse
 import copy
+import fcntl
+import html as html_mod
 import json
+import os
+import pty
 import re
+import select
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import termios
+import time
 from pathlib import Path
 
 TAG_START = '<script id="gaudi2z-initial-data" type="application/json">'
@@ -206,6 +214,252 @@ def render_variant_html(
     return out
 
 
+def capture_tui_ansi(
+    binary: Path, tab: str = "binning", rows: int = 33, cols: int = 118
+) -> str:
+    """Run `gaudi2-z --tui` inside a real PTY and capture its first full ANSI frame."""
+    master_fd, slave_fd = pty.openpty()
+    try:
+        winsize = struct.pack("HHHH", rows, cols, 0, 0)
+        fcntl.ioctl(slave_fd, termios.TIOCSWINSZ, winsize)
+
+        env = os.environ.copy()
+        env.pop("NO_COLOR", None)
+        env["TERM"] = "xterm-256color"
+
+        proc = subprocess.Popen(
+            [str(binary), "--tui", "--tab", tab],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+        slave_fd = -1
+
+        buf = bytearray()
+        deadline = time.monotonic() + 20.0
+        end_marker = b"\x1b[K\x1b[J"
+        while time.monotonic() < deadline:
+            rlist, _, _ = select.select([master_fd], [], [], 0.25)
+            if rlist:
+                try:
+                    chunk = os.read(master_fd, 16384)
+                except OSError:
+                    break
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                if end_marker in buf:
+                    break
+            elif proc.poll() is not None:
+                break
+
+        try:
+            os.write(master_fd, b"q")
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+
+        text = buf.decode("utf-8", errors="replace")
+        start = text.rfind("\x1b[H")
+        if start == -1:
+            raise RuntimeError("Could not find TUI frame start sequence (\\x1b[H)")
+        text = text[start + 3 :]
+        end = text.find("\x1b[K\x1b[J")
+        if end != -1:
+            text = text[:end]
+        return text
+    finally:
+        if slave_fd >= 0:
+            os.close(slave_fd)
+        os.close(master_fd)
+
+
+def sanitize_tui_frame(
+    frame: str,
+    orig_host: str,
+    new_host: str,
+    forbidden: list[str],
+    cols: int,
+) -> str:
+    """Replace hostname (preserving titlebar bar width) and redact any sensitive secrets."""
+    lines = frame.replace("\r", "").split("\n")
+    out_lines: list[str] = []
+    for idx, line in enumerate(lines):
+        cleaned = line.replace("\x1b[K", "").replace("\x1b[J", "")
+        if idx == 0 and orig_host and orig_host != new_host:
+            old_tok = f"Host: {orig_host}"
+            new_tok = f"Host: {new_host}"
+            if old_tok in cleaned:
+                cleaned = cleaned.replace(old_tok, new_tok, 1)
+                # Keep the full-width blue titlebar padded to exact `cols` characters.
+                plain_len = len(re.sub(r"\x1b\[[0-9;]*m", "", cleaned))
+                reset_pos = cleaned.rfind("\x1b[0m")
+                if reset_pos != -1:
+                    if plain_len > cols:
+                        trim = plain_len - cols
+                        prefix = cleaned[:reset_pos]
+                        # Trim trailing spaces before reset
+                        trimmed = prefix.rstrip(" ")
+                        avail = len(prefix) - len(trimmed)
+                        cut = min(trim, avail)
+                        cleaned = prefix[: len(prefix) - cut] + cleaned[reset_pos:]
+                    elif plain_len < cols:
+                        cleaned = (
+                            cleaned[:reset_pos]
+                            + (" " * (cols - plain_len))
+                            + cleaned[reset_pos:]
+                        )
+        for secret in forbidden:
+            if secret in cleaned:
+                cleaned = cleaned.replace(secret, "REDACTED")
+        out_lines.append(cleaned)
+    return "\n".join(out_lines)
+
+
+def ansi_line_to_html(line: str) -> str:
+    """Convert a single ANSI SGR-styled line to HTML spans."""
+    sgr_re = re.compile(r"\x1b\[([0-9;]*)m")
+    fg = None
+    bg = None
+    bold = False
+    dim = False
+
+    fg_map = {
+        30: "#0b1120",
+        31: "#f87171",
+        32: "#4ade80",
+        33: "#fbbf24",
+        34: "#60a5fa",
+        35: "#c084fc",
+        36: "#22d3ee",
+        37: "#f8fafc",
+    }
+    bg_map = {
+        40: "#0b1120",
+        41: "#dc2626",
+        42: "#16a34a",
+        43: "#d97706",
+        44: "#1d4ed8",
+        45: "#7e22ce",
+        46: "#22d3ee",
+        47: "#e2e8f0",
+    }
+
+    def emit(chunk: str) -> str:
+        if not chunk:
+            return ""
+        escaped = html_mod.escape(chunk)
+        styles: list[str] = []
+        if fg:
+            styles.append(f"color:{fg}")
+        if bg:
+            styles.append(f"background:{bg}")
+        if bold:
+            styles.append("font-weight:700")
+        if dim:
+            styles.append("opacity:0.58")
+        if not styles:
+            return escaped
+        return f'<span style="{";".join(styles)}">{escaped}</span>'
+
+    out: list[str] = []
+    pos = 0
+    for m in sgr_re.finditer(line):
+        out.append(emit(line[pos : m.start()]))
+        pos = m.end()
+        codes = [int(c) for c in m.group(1).split(";") if c.isdigit()] or [0]
+        for code in codes:
+            if code == 0:
+                fg = None
+                bg = None
+                bold = False
+                dim = False
+            elif code == 1:
+                bold = True
+            elif code == 2:
+                dim = True
+            elif code in fg_map:
+                fg = fg_map[code]
+            elif code in bg_map:
+                bg = bg_map[code]
+    out.append(emit(line[pos:]))
+    return "".join(out) or " "
+
+
+def render_tui_html(frame: str, hostname: str, tab: str) -> str:
+    html_lines = "\n".join(ansi_line_to_html(ln) for ln in frame.split("\n"))
+    title = f"gaudi2-z --tui --tab {tab} — {hostname}"
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{html_mod.escape(title)}</title>
+<style>
+  * {{ box-sizing: border-box; }}
+  html, body {{
+    margin: 0; padding: 14px;
+    background: #090e17;
+    font-family: ui-monospace, "Cascadia Mono", "JetBrains Mono", "DejaVu Sans Mono", Menlo, Consolas, monospace;
+  }}
+  .term-win {{
+    max-width: 1152px;
+    margin: 0 auto;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid #26354d;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+    background: #0d1522;
+  }}
+  .term-bar {{
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 14px;
+    background: #152134;
+    border-bottom: 1px solid #24334b;
+    color: #9fb3cc;
+    font-size: 12px;
+  }}
+  .dots {{ display: flex; gap: 7px; }}
+  .dot {{ width: 11px; height: 11px; border-radius: 50%; display: inline-block; }}
+  .dot.r {{ background: #ef4444; }}
+  .dot.y {{ background: #f59e0b; }}
+  .dot.g {{ background: #22c55e; }}
+  .term-title {{ font-weight: 700; color: #dbe7f5; letter-spacing: 0.2px; }}
+  .term-tag {{ font-size: 11px; color: #64748b; }}
+  pre.term-body {{
+    margin: 0;
+    padding: 12px 14px 14px;
+    color: #e2e8f0;
+    font-family: inherit;
+    font-size: 13px;
+    line-height: 1.32;
+    white-space: pre;
+    overflow-x: hidden;
+  }}
+</style>
+</head>
+<body>
+  <div class="term-win">
+    <div class="term-bar">
+      <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
+      <div class="term-title">gaudi2-z --tui</div>
+      <div class="term-tag">{html_mod.escape(hostname)} · 134×33</div>
+    </div>
+    <pre class="term-body">{html_lines}</pre>
+  </div>
+</body>
+</html>
+"""
+
+
 def verify_no_leaks(html_text: str, forbidden: list[str], path: Path) -> None:
     for secret in forbidden:
         if secret in html_text:
@@ -321,6 +575,16 @@ def main() -> int:
         action="store_true",
         help="Do not synthesize a 4x OAM Fleet view on single-unit hosts.",
     )
+    parser.add_argument(
+        "--tui-tab",
+        default="binning",
+        help="Tab to capture for the interactive TUI screenshot (default: binning).",
+    )
+    parser.add_argument(
+        "--skip-tui",
+        action="store_true",
+        help="Skip capturing the interactive TUI screenshot.",
+    )
     args = parser.parse_args()
 
     out_dir = Path(args.out_dir)
@@ -333,6 +597,11 @@ def main() -> int:
 
         if args.input:
             base_html = Path(args.input).read_text(encoding="utf-8")
+            binary: Path | None = None
+            try:
+                binary = find_binary(repo_root, args.bin)
+            except SystemExit:
+                binary = None
         else:
             binary = find_binary(repo_root, args.bin)
             raw_html_path = tmp_path / "raw-live.html"
@@ -347,6 +616,7 @@ def main() -> int:
         if not snap.get("devices"):
             sys.exit("error: snapshot contains 0 Gaudi devices; cannot generate screenshots.")
 
+        orig_host = str(snap.get("hostname") or "").strip()
         sanitized, forbidden = sanitize_snapshot(
             snap,
             hostname=args.hostname,
@@ -368,6 +638,30 @@ def main() -> int:
             html_file.write_text(variant, encoding="utf-8")
             jobs.append((html_file, out_dir / f"{stem}.png", height_hint))
             print(f"Prepared sanitized HTML: {html_file}")
+
+        if not args.skip_tui:
+            if binary is not None:
+                tui_rows, tui_cols = 33, 134
+                print(
+                    f"Capturing live TUI frame via {binary} --tui --tab {args.tui_tab} ({tui_cols}x{tui_rows}) ..."
+                )
+                raw_tui = capture_tui_ansi(
+                    binary, tab=args.tui_tab, rows=tui_rows, cols=tui_cols
+                )
+                clean_tui = sanitize_tui_frame(
+                    raw_tui, orig_host, args.hostname, forbidden, tui_cols
+                )
+                tui_html = render_tui_html(clean_tui, args.hostname, args.tui_tab)
+                tui_html_file = html_dir / "tui-binning.html"
+                verify_no_leaks(tui_html, forbidden, tui_html_file)
+                tui_html_file.write_text(tui_html, encoding="utf-8")
+                jobs.append((tui_html_file, out_dir / "tui-binning.png", 680))
+                print(f"Prepared sanitized TUI HTML: {tui_html_file}")
+            else:
+                print(
+                    "warning: gaudi2-z binary not found; skipping live TUI screenshot capture.",
+                    file=sys.stderr,
+                )
 
         if args.html_only:
             print(f"Done (--html-only). Sanitized views written to {html_dir}")
