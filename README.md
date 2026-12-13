@@ -3,13 +3,13 @@
 [![CI](https://github.com/Josephur/Gaudi2-Z/actions/workflows/ci.yml/badge.svg)](https://github.com/Josephur/Gaudi2-Z/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-**Gaudi2-Z** is a standalone, zero-dependency **CPU-Z style** hardware, silicon-binning, sensor, firmware, PCIe, and RoCE network inspector for **Intel / Habana Gaudi 2** accelerators (`HL-225`, `HL-225B`, `HL-205`, `HL-2080`).
+**Gaudi2-Z** is a standalone, zero-dependency **CPU/GPU-Z Style** hardware, silicon-binning, sensor, firmware, PCIe, and RoCE network inspector for **Intel / Habana Gaudi 2** accelerators (`HL-225`, `HL-225B`, `HL-205`, `HL-2080`).
 
 It ships as a **single ~780 KiB static-style binary** combining:
 - a **structured CLI** (`--plain`, `--tab`, `--json`),
 - an **interactive tabbed TUI** (`--tui`, default on a TTY),
 - an **offline single-file HTML snapshot** generator (`--html`), and
-- a **built-in live Web UI** (`--web`) with selection-preserving DOM patching, Dark + Classic CPU-Z themes, and a live JSON API.
+- a **built-in live Web UI** (`--web`) with selection-preserving DOM patching, Dark + Classic Light themes, and a live JSON API.
 
 **Zero vendor SDK headers and zero Cargo crate dependencies** are required to build — everything talks directly to the Linux kernel's `habanalabs` control device (`/dev/accel/accel_controlD*` or legacy `/dev/hl_controlD*`) plus `sysfs` / `hwmon` / `eeprom` / `infiniband`.
 
@@ -25,7 +25,7 @@ It ships as a **single ~780 KiB static-style binary** combining:
 
 ![Gaudi2-Z Silicon Binning and Physical Die Map](docs/screenshots/binning-die.png)
 
-### Multi-Unit Fleet Overview (Classic CPU-Z Light Theme)
+### Multi-Unit Fleet Overview (Classic Light Theme)
 
 ![Gaudi2-Z Multi-Unit Fleet Overview in Classic Light Theme](docs/screenshots/fleet-classic.png)
 
@@ -59,7 +59,7 @@ It ships as a **single ~780 KiB static-style binary** combining:
 
 ---
 
-## The 10 CPU-Z Sections
+## The 10 Inspector Sections
 
 | Tab | Name | What It Shows |
 | :---: | :--- | :--- |
@@ -103,7 +103,7 @@ The standalone binary is produced at `./target/release/gaudi2-z`.
 ### Usage
 
 ```bash
-# Interactive CPU-Z terminal UI (default when attached to a TTY)
+# Interactive tabbed terminal UI (default when attached to a TTY)
 ./target/release/gaudi2-z
 
 # Full structured CLI report across all Gaudi units
@@ -118,7 +118,7 @@ The standalone binary is produced at `./target/release/gaudi2-z`.
 # Listen on all interfaces for remote LAN access
 ./target/release/gaudi2-z --web --bind 0.0.0.0:8085
 
-# Export a self-contained offline CPU-Z HTML report (zero external assets)
+# Export a self-contained offline HTML report (zero external assets)
 ./target/release/gaudi2-z --html gaudi2-report.html
 
 # Machine-readable JSON (all units or filter by index, accel name, or PCI BDF)
@@ -132,13 +132,13 @@ The standalone binary is produced at `./target/release/gaudi2-z`.
 | Mode | Keys / Controls |
 | :--- | :--- |
 | **TUI (`--tui`)** | `0`–`9` or `←`/`→`/`Tab` switch tabs · `[`/`]` or `p`/`n` switch cards · `↑`/`↓`/`PgUp`/`PgDn` scroll · `r` fast live refresh · `R` full refresh + TPM re-attestation · `a` toggle 2s auto-refresh · `q` quit |
-| **Web (`--web` / `--html`)** | `0`–`9` switch tabs · `[`/`]` switch cards · `r` fast live refresh · `R` / `↻ Refresh` full refresh + TPM re-attestation · `Theme` toggle Dark / Classic CPU-Z · `Save JSON` export snapshot |
+| **Web (`--web` / `--html`)** | `0`–`9` switch tabs · `[`/`]` switch cards · `r` fast live refresh · `R` / `↻ Refresh` full refresh + TPM re-attestation · `Theme` toggle Dark / Classic Light · `Save JSON` export snapshot |
 
 ### Built-in HTTP Endpoints (`--web`)
 
 | Endpoint | Description |
 | :--- | :--- |
-| `GET /` | Live CPU-Z web interface (auto-refreshing, dark + classic light theme) |
+| `GET /` | Live web interface (auto-refreshing, dark + classic light theme) |
 | `GET /api/snapshot` | Live JSON snapshot for all discovered units (uses boot-immutable cache for fast polling) |
 | `GET /api/snapshot?full=1` | Forces a full fresh probe including TPM 2.0 attestation, signed `cpucp_info`, EEPROM, and FDT |
 | `GET /api/snapshot?device=<SEL>` | Filters by unit index (`0`), accel name (`accel0`), or PCI BDF (`0000:4c:00.0` / `4c:00.0`) |
