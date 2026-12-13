@@ -1,0 +1,140 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build/publish (e.g. v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-publish:
+    name: Build Binaries, Source Zip & Publish Release
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release tag
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Building release for tag: ${TAG}"
+
+      - name: Install musl-tools and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools zip
+
+      - name: Install Rust toolchain with musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu,x86_64-unknown-linux-musl
+          components: clippy
+
+      - name: Verify unit tests and clippy
+        run: |
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Build static portable binary (x86_64-unknown-linux-musl)
+        run: |
+          cargo build --locked --release --target x86_64-unknown-linux-musl
+          file target/x86_64-unknown-linux-musl/release/gaudi2-z
+          ./target/x86_64-unknown-linux-musl/release/gaudi2-z --version
+          ./target/x86_64-unknown-linux-musl/release/gaudi2-z --json >/dev/null
+
+      - name: Build glibc binary (x86_64-unknown-linux-gnu, Ubuntu 22.04)
+        run: |
+          cargo build --locked --release --target x86_64-unknown-linux-gnu
+          file target/x86_64-unknown-linux-gnu/release/gaudi2-z
+          ./target/x86_64-unknown-linux-gnu/release/gaudi2-z --version
+          ./target/x86_64-unknown-linux-gnu/release/gaudi2-z --json >/dev/null
+
+      - name: Package release artifacts (binaries, tarballs, source zip, SHA256SUMS)
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          mkdir -p dist
+
+          # 1. Standalone static binary (stable name for /releases/latest/download/)
+          cp target/x86_64-unknown-linux-musl/release/gaudi2-z "dist/gaudi2-z-linux-x86_64-static"
+          chmod +x "dist/gaudi2-z-linux-x86_64-static"
+
+          # 2. Static musl tarball with README + licenses
+          STAGE_MUSL="dist/stage-musl/gaudi2-z-${TAG}-x86_64-unknown-linux-musl"
+          mkdir -p "$STAGE_MUSL"
+          cp target/x86_64-unknown-linux-musl/release/gaudi2-z "$STAGE_MUSL/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE_MUSL/"
+          tar -C dist/stage-musl -czf "dist/gaudi2-z-${TAG}-x86_64-unknown-linux-musl.tar.gz" "gaudi2-z-${TAG}-x86_64-unknown-linux-musl"
+
+          # 3. glibc tarball with README + licenses
+          STAGE_GNU="dist/stage-gnu/gaudi2-z-${TAG}-x86_64-unknown-linux-gnu"
+          mkdir -p "$STAGE_GNU"
+          cp target/x86_64-unknown-linux-gnu/release/gaudi2-z "$STAGE_GNU/"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$STAGE_GNU/"
+          tar -C dist/stage-gnu -czf "dist/gaudi2-z-${TAG}-x86_64-unknown-linux-gnu.tar.gz" "gaudi2-z-${TAG}-x86_64-unknown-linux-gnu"
+
+          # 4. Clean source zip archive
+          git archive --format=zip --prefix="Gaudi2-Z-${TAG}/" HEAD -o "dist/gaudi2-z-${TAG}-src.zip"
+
+          # 5. Clean staging dirs and generate SHA256SUMS.txt
+          rm -rf dist/stage-musl dist/stage-gnu
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          cat > release-notes.md <<EOF
+          ## Gaudi2-Z ${TAG}
+
+          Standalone, zero-dependency **CPU-Z style** hardware, silicon-binning, sensor, firmware, PCIe, and RoCE network inspector for **Intel / Habana Gaudi 2** accelerators (single and multi-unit systems) — with CLI, interactive TUI, offline HTML export, and built-in live Web UI all in one binary.
+
+          ### Downloads
+
+          - **\`gaudi2-z-linux-x86_64-static\`** — Drop-in statically linked Linux x86_64 binary (musl; works on any distro regardless of glibc version)
+          - **\`gaudi2-z-${TAG}-x86_64-unknown-linux-musl.tar.gz\`** — Static binary + README + licenses
+          - **\`gaudi2-z-${TAG}-x86_64-unknown-linux-gnu.tar.gz\`** — Dynamic glibc binary (Ubuntu 22.04+) + README + licenses
+          - **\`gaudi2-z-${TAG}-src.zip\`** — Complete source code archive (builds offline with zero external crates or vendor SDK)
+          - **\`SHA256SUMS.txt\`** — SHA-256 checksums for all artifacts
+
+          ### Quick Usage
+
+          \`\`\`bash
+          chmod +x gaudi2-z-linux-x86_64-static
+          ./gaudi2-z-linux-x86_64-static                  # Interactive CPU-Z TUI
+          ./gaudi2-z-linux-x86_64-static --plain          # Full CLI dump
+          ./gaudi2-z-linux-x86_64-static --tab binning    # Raw eFuse binning & die map
+          ./gaudi2-z-linux-x86_64-static --web            # Built-in live Web UI (:8085)
+          ./gaudi2-z-linux-x86_64-static --html out.html  # Single-file offline HTML report
+          \`\`\`
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --notes-file release-notes.md
+          else
+            gh release create "$TAG" dist/* \
+              --title "Gaudi2-Z ${TAG}" \
+              --notes-file release-notes.md
+          fi

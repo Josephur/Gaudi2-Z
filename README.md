@@ -74,6 +74,16 @@ It ships as a **single ~780 KiB static-style binary** combining:
 
 ## Quick Start
 
+### Download Prebuilt Binary
+
+Grab the latest standalone static Linux x86_64 binary (works on any distro with zero glibc or SDK dependencies) or source zip from the [**Releases page**](https://github.com/Josephur/Gaudi2-Z/releases/latest):
+
+```bash
+curl -LO https://github.com/Josephur/Gaudi2-Z/releases/latest/download/gaudi2-z-linux-x86_64-static
+chmod +x gaudi2-z-linux-x86_64-static
+./gaudi2-z-linux-x86_64-static
+```
+
 ### Build from Source
 
 Requires Rust 1.87+ (Edition 2024). Zero crates are downloaded and no Habana SDK packages are needed:
