@@ -5,7 +5,7 @@
 
 **Gaudi2-Z** is a standalone, zero-dependency **CPU/GPU-Z Style** hardware, silicon-binning, sensor, firmware, PCIe, and RoCE network inspector for **Intel / Habana Gaudi 2** accelerators (`HL-225`, `HL-225B`, `HL-205`, `HL-2080`).
 
-It ships as a **single ~780 KiB static-style binary** combining:
+It ships as a **single standalone binary** combining:
 - a **structured CLI** (`--plain`, `--tab`, `--json`),
 - an **interactive tabbed TUI** (`--tui`, default on a TTY),
 - an **offline single-file HTML snapshot** generator (`--html`), and
@@ -76,11 +76,25 @@ It ships as a **single ~780 KiB static-style binary** combining:
 
 ---
 
+## Optional hardware report
+
+Sharing is **off by default**. The first interactive TUI or loopback Web UI session with a supported Gaudi 2 card may offer a report. Accepting the default, pressing Esc, closing the dialog, waiting two minutes or choosing **No thanks** sends nothing. A private, empty marker in `$XDG_STATE_HOME/gaudi2-z` (default `~/.local/state/gaudi2-z`) prevents automatic reminders across interfaces, upgrades and failed sends. It is scoped to the Unix account running the inspector and the machine. Accounts that share a service also share its decision. Deleting the marker permits another prompt.
+
+To inspect a report manually, open **Feedback** in the local Web UI, press **f** in the TUI or run `gaudi2-z --feedback` in an interactive terminal. Use the card selector, `[` and `]`, or `--device` to choose one card. Only **Send once** or **y** in the terminal authorizes the displayed values. The choice never enables ongoing collection. If the card changes, the report is discarded. Plain text commands, pipes, JSON, offline HTML and network-bound Web UIs cannot submit feedback.
+
+The client uses `/usr/bin/curl` only after confirmation for one HTTPS POST to `https://gaudi2-z.stack-tech.net/api/v1/reports`. It never follows redirects or retries. If curl is unavailable the inspector still works. A typical report looks like this.
+
+```json
+{"model":"HL-225","tpc_spare_in_use":"no","decoder_spare_in_use":"no"}
+```
+
+The model must be HL-225, HL-225B, HL-205 or HL-2080. Spare use is yes, no or unknown. No hostnames, serial numbers, fuse IDs, raw masks, addresses or telemetry snapshots go in the report. Cloudflare sees the connecting IP during delivery. The collector stores grouped counts. The public page counts voluntary reports, which can include repeats from the same board.
+
 ## Quick Start
 
 ### Download Prebuilt Binary
 
-Grab the latest standalone static Linux x86_64 binary (works on any distro with zero glibc or SDK dependencies) or source zip from the [**Releases page**](https://github.com/Josephur/Gaudi2-Z/releases/latest):
+Grab the latest standalone static Linux x86_64 binary (works on any distro with no glibc or SDK dependency) or source zip from the [**Releases page**](https://github.com/Josephur/Gaudi2-Z/releases/latest):
 
 ```bash
 curl -LO https://github.com/Josephur/Gaudi2-Z/releases/latest/download/gaudi2-z-linux-x86_64-static
@@ -177,10 +191,10 @@ Before tagging a release, regenerate all sanitized Web UI and interactive TUI sc
 
 ```bash
 # Live capture (6 Web UI tabs + interactive TUI) -> docs/screenshots/
-python3 scripts/generate-screenshots.py
+python3 scripts/generate-screenshots.py --redact-fuse --redact-macs
 
 # Or from an existing `gaudi2-z --html` snapshot (with optional MAC/fuse redaction or custom TUI tab):
-python3 scripts/generate-screenshots.py --input snapshot.html --tui-tab binning --redact-macs
+python3 scripts/generate-screenshots.py --input snapshot.html --tui-tab binning --redact-macs --redact-fuse
 
 # Or emit sanitized HTML views only (for external headless rendering):
 python3 scripts/generate-screenshots.py --html-only --html-dir /tmp/gaudi2z-shots

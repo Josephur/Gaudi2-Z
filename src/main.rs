@@ -4,6 +4,8 @@
 mod discover;
 mod eeprom;
 mod fdt;
+mod feedback;
+mod feedback_web;
 mod json;
 mod model;
 mod render_html;
@@ -30,6 +32,7 @@ enum Mode {
     Json,
     Html(Option<String>),
     Web(String),
+    Feedback,
 }
 
 struct CliOpts {
@@ -56,6 +59,8 @@ fn print_help() {
          \x20                        sensors, eeprom, firmware, pcie, health\n\
          \x20 --json                 Output complete machine-readable JSON for all selected units\n\
          \x20 --html [FILE]          Write standalone CPU-Z HTML report (stdout if FILE omitted)\n\
+         \x20 --feedback             Preview one optional hardware report (TTY only)\n\
+         \x20                        Sharing is off by default. Confirm to send once via curl.\n\
          \x20 --web                  Launch built-in live CPU-Z web interface\n\
          \x20 --bind <HOST:PORT>     Web server bind address (default: 127.0.0.1:8085)\n\
          \n\
@@ -90,6 +95,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliOpts, String
 
     let mut bind_addr = "127.0.0.1:8085".to_string();
     let mut want_web = false;
+    let mut want_feedback = false;
     let mut it = args.into_iter().peekable();
     let _prog = it.next();
 
@@ -102,6 +108,7 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliOpts, String
             "--tui" => opts.mode = Mode::Tui,
             "--json" => opts.mode = Mode::Json,
             "--web" => want_web = true,
+            "--feedback" => want_feedback = true,
             "--bind" => {
                 bind_addr = it
                     .next()
@@ -135,6 +142,12 @@ fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<CliOpts, String
         }
     }
 
+    if want_feedback {
+        if want_web || opts.mode != Mode::Auto || opts.tab.is_some() {
+            return Err("--feedback must be used separately from other modes".into());
+        }
+        opts.mode = Mode::Feedback;
+    }
     if want_web {
         opts.mode = Mode::Web(bind_addr);
     }
@@ -174,6 +187,12 @@ fn main() -> ExitCode {
     let use_color = !opts.no_color && is_tty;
 
     match opts.mode {
+        Mode::Feedback => {
+            if let Err(msg) = tui::feedback_cli(&snapshot) {
+                eprintln!("error: {msg}");
+                return ExitCode::FAILURE;
+            }
+        }
         Mode::Json => {
             print!("{}", serialize_host_snapshot(&snapshot));
         }
@@ -235,6 +254,18 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn feedback_is_explicit_and_separate() {
+        assert_eq!(
+            parse_args(["gaudi2-z", "--feedback"].map(String::from)).unwrap().mode,
+            Mode::Feedback
+        );
+        for flag in ["--json", "--plain", "--web", "--html", "--tui"] {
+            assert!(parse_args(["gaudi2-z", "--feedback", flag].map(String::from)).is_err());
+            assert!(parse_args(["gaudi2-z", flag, "--feedback"].map(String::from)).is_err());
+        }
+    }
 
     #[test]
     fn parses_cli_modes() {
