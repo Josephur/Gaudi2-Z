@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use crate::discover::{BootCache, collect_host_snapshot_with_cache};
 use crate::model::HostSnapshot;
-use crate::render_text::{Palette, Tab, render_tab_lines};
+use crate::render_text::{ASCII_LOGO, Palette, Tab, render_tab_lines};
 
 const STDIN_FD: i32 = 0;
 const STDOUT_FD: i32 = 1;
@@ -309,7 +309,16 @@ fn draw_frame(
     // Home cursor + clear to end
     out.push_str("\x1b[H");
 
+    // Fit the mark beside the existing header so it never costs a telemetry row.
+    let width = cols - ASCII_LOGO[0].len();
+    let logo = |out: &mut String, row: usize| {
+        out.push_str(p.bcyan());
+        out.push_str(ASCII_LOGO[row]);
+        out.push_str(p.reset());
+    };
+
     // Line 1: Titlebar
+    logo(&mut out, 0);
     let auto_tag = if auto_refresh { "AUTO:2s" } else { "MANUAL" };
     let title = format!(
         " GAUDI2-Z v{}  |  Host: {}  |  Units: {}  |  {}  |  {}",
@@ -322,24 +331,34 @@ fn draw_frame(
     if color {
         out.push_str("\x1b[1;37;44m");
     }
-    out.push_str(&pad_or_trunc(&title, cols));
+    out.push_str(&pad_or_trunc(&title, width));
     out.push_str(p.reset());
     out.push_str("\x1b[K\r\n");
 
     // Line 2: Multi-unit card strip
+    logo(&mut out, 1);
     out.push_str(" Cards: ");
+    let space = width - " Cards: ".len();
+    let tags: Vec<_> = host.devices.iter()
+        .map(|d| format!(" #{} {} ({}) ", d.index, d.card_name, d.pci_bdf))
+        .collect();
     if host.devices.is_empty() {
         out.push_str("(none)");
+    } else if tags.iter().map(|tag| tag.len() + 1).sum::<usize>() + 2 > space {
+        let summary = match tags.get(dev_idx) {
+            Some(tag) if active_tab != Tab::Fleet => format!("{}/{} {tag}", dev_idx + 1, tags.len()),
+            _ => format!("{} units", tags.len()),
+        };
+        out.push_str(&pad_or_trunc(&summary, space));
     } else {
-        for (i, d) in host.devices.iter().enumerate() {
-            let tag = format!(" #{} {} ({}) ", d.index, d.card_name, d.pci_bdf);
+        for (i, tag) in tags.iter().enumerate() {
             if i == dev_idx && active_tab != Tab::Fleet {
                 if color {
                     out.push_str("\x1b[1;30;46m");
                 } else {
                     out.push('[');
                 }
-                out.push_str(&tag);
+                out.push_str(tag);
                 if color {
                     out.push_str(p.reset());
                 } else {
@@ -347,7 +366,7 @@ fn draw_frame(
                 }
             } else {
                 out.push_str(p.dim());
-                out.push_str(&tag);
+                out.push_str(tag);
                 out.push_str(p.reset());
             }
             out.push(' ');
@@ -356,14 +375,23 @@ fn draw_frame(
     out.push_str("\x1b[K\r\n");
 
     // Line 3: CPU-Z Tab strip
-    out.push(' ');
+    logo(&mut out, 2);
+    let full_width = Tab::ALL.iter().map(|t| 4 + t.label().len()).sum::<usize>();
+    let padding = if width >= full_width + Tab::ALL.len() { " " } else { "" };
     for &t in &Tab::ALL {
-        let label = format!(" [{}]{} ", t.key(), t.label());
+        let prefix = if !color && t == active_tab { '*' } else { ' ' };
+        let label = if width >= full_width {
+            format!("{prefix}[{}]{}{padding}", t.key(), t.label())
+        } else if width >= 7 * Tab::ALL.len() {
+            format!("{prefix}[{}]{:.3}", t.key(), t.label())
+        } else if t == active_tab {
+            format!("{prefix}[{}]{} ", t.key(), t.label())
+        } else {
+            continue;
+        };
         if t == active_tab {
             if color {
                 out.push_str("\x1b[1;37;44m");
-            } else {
-                out.push('*');
             }
             out.push_str(&label);
             out.push_str(p.reset());

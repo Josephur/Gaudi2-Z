@@ -2,6 +2,9 @@
 
 use crate::model::*;
 
+/// Fixed-width rows shared by the TUI and interactive CLI report.
+pub const ASCII_LOGO: [&str; 3] = [" =====//  ", "   ///    ", " //=====  "];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Fleet = 0,
@@ -191,32 +194,34 @@ pub fn render_tab_lines(host: &HostSnapshot, dev_idx: usize, tab: Tab, color: bo
     lines
 }
 
-pub fn render_full_report(host: &HostSnapshot, tab_filter: Option<Tab>, color: bool) -> String {
+pub fn render_full_report(
+    host: &HostSnapshot,
+    tab_filter: Option<Tab>,
+    color: bool,
+    is_tty: bool,
+) -> String {
     let p = Palette::new(color);
     let mut out = Vec::new();
-    out.push(format!(
-        "{}════════════════════════════════════════════════════════════════════════{}",
-        p.bcyan(),
-        p.reset()
-    ));
-    out.push(format!(
-        " {}GAUDI2-Z{}  Host: {}{}{}  Kernel: {}  Units: {}{}{}  [{}]",
-        p.white(),
-        p.reset(),
-        p.bcyan(),
-        host.hostname,
-        p.reset(),
-        host.kernel_release,
-        p.green(),
-        host.devices.len(),
-        p.reset(),
-        host.timestamp_utc
-    ));
-    out.push(format!(
-        "{}════════════════════════════════════════════════════════════════════════{}",
-        p.bcyan(),
-        p.reset()
-    ));
+    let rule = format!("{}{}{}", p.bcyan(), "═".repeat(72), p.reset());
+    let name = format!("{}GAUDI2-Z{}", p.white(), p.reset());
+    let system = format!(
+        "Host: {}{}{}  Kernel: {}",
+        p.bcyan(), host.hostname, p.reset(), host.kernel_release
+    );
+    let units = format!(
+        "Units: {}{}{}  [{}]",
+        p.green(), host.devices.len(), p.reset(), host.timestamp_utc
+    );
+    if is_tty {
+        let title = format!("{name} v{}", env!("CARGO_PKG_VERSION"));
+        for (mark, text) in ASCII_LOGO.into_iter().zip([title, system, units]) {
+            out.push(format!("{}{mark}{}{text}", p.bcyan(), p.reset()));
+        }
+    } else {
+        out.push(rule.clone());
+        out.push(format!(" {name}  {system}  {units}"));
+    }
+    out.push(rule);
 
     if host.devices.is_empty() {
         out.push("No Habana / Intel Gaudi accelerators found under /sys/class/accel or /sys/class/habanalabs.".into());
@@ -1684,5 +1689,34 @@ fn render_health(lines: &mut Vec<String>, p: &Palette, d: &DeviceSnapshot) {
             ),
         );
         section_footer(lines, p);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ascii_mark_is_fixed_width_and_only_in_terminal_reports() {
+        let host = HostSnapshot {
+            hostname: "test".into(),
+            kernel_release: "6.8".into(),
+            timestamp_utc: "now".into(),
+            devices: vec![],
+        };
+        let plain = render_full_report(&host, None, false, true);
+        let color = render_full_report(&host, None, true, true);
+        let piped = render_full_report(&host, None, false, false);
+        for (mark, line) in ASCII_LOGO.into_iter().zip(plain.lines()) {
+            assert!(mark.is_ascii() && mark.len() == ASCII_LOGO[0].len());
+            assert!(line.starts_with(mark));
+            assert!(color.contains(mark));
+            assert!(!piped.contains(mark));
+        }
+        assert!(!plain.contains('\x1b'));
+        assert_eq!(
+            piped.lines().nth(1),
+            Some(" GAUDI2-Z  Host: test  Kernel: 6.8  Units: 0  [now]")
+        );
     }
 }

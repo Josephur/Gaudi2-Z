@@ -208,7 +208,7 @@ fn main() -> ExitCode {
             }
         }
         Mode::Plain => {
-            print!("{}", render_full_report(&snapshot, opts.tab, use_color));
+            print!("{}", render_full_report(&snapshot, opts.tab, use_color, is_tty));
         }
         Mode::Auto => {
             if is_tty && opts.tab.is_none() {
@@ -223,7 +223,7 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             } else {
-                print!("{}", render_full_report(&snapshot, opts.tab, use_color));
+                print!("{}", render_full_report(&snapshot, opts.tab, use_color, is_tty));
             }
         }
         Mode::Web(_) => unreachable!(),
