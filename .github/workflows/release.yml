@@ -108,7 +108,13 @@ jobs:
           cat > release-notes.md <<EOF
           ## Gaudi2-Z ${TAG}
 
-          Standalone, zero-dependency **CPU-Z style** hardware, silicon-binning, sensor, firmware, PCIe, and RoCE network inspector for **Intel / Habana Gaudi 2** accelerators (single and multi-unit systems) — with CLI, interactive TUI, offline HTML export, and built-in live Web UI all in one binary.
+          Standalone **CPU/GPU-Z style** hardware, silicon-binning, sensor, firmware, PCIe, and RoCE network inspector for **Intel / Habana Gaudi 2** accelerators (single and multi-unit systems) — with CLI, interactive TUI, offline HTML export, and built-in live Web UI all in one binary.
+
+          ### Inspector highlights
+
+          - The live Web UI and offline HTML report share an embedded cyan Z. Interactive terminal views use a compact ASCII version.
+          - Hardware reporting is **off by default**. A single prompt is shared by the TUI and local Web UI. Preview the exact board model and two spare-use flags before deciding.
+          - Use \`--feedback\` to open the preview manually. Only a confirmed send needs \`/usr/bin/curl\`. There is no background collection or automatic retry.
 
           ### Downloads
 

@@ -20,9 +20,29 @@ pub fn render_cpuz_html(host: &HostSnapshot, live_mode: bool) -> String {
     );
 
     HTML_TEMPLATE
+        .replace("__LOGO__", &base64(include_bytes!("assets/gaudi2-z.png")))
         .replace("__TITLE__", &title)
         .replace("__LIVE_MODE__", live_flag)
         .replace("__INITIAL_JSON__", &initial_json)
+}
+
+// Keep the artwork in a single PNG and the report self-contained in both modes.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let mut word = [0; 4];
+        word[1..=chunk.len()].copy_from_slice(chunk);
+        let bits = u32::from_be_bytes(word);
+        for shift in [18, 12, 6, 0] {
+            out.push(ALPHABET[((bits >> shift) & 63) as usize] as char);
+        }
+        if chunk.len() < 3 {
+            out.truncate(out.len() - (3 - chunk.len()));
+            out.push_str(if chunk.len() == 1 { "==" } else { "=" });
+        }
+    }
+    out
 }
 
 fn escape_html(s: &str) -> String {
@@ -38,6 +58,7 @@ const HTML_TEMPLATE: &str = r##"<!DOCTYPE html>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>__TITLE__</title>
+<link rel="icon" type="image/png" href="data:image/png;base64,__LOGO__" />
 <style>
 :root {
   --bg: #0c1118;
@@ -110,19 +131,20 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  overflow-wrap: anywhere;
 }
 .brand-badge {
-  background: linear-gradient(135deg, #2563eb, #06b6d4);
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: #fff;
-  font-family: var(--mono);
+  font-size: 18px;
   font-weight: 800;
-  font-size: 13px;
-  padding: 4px 9px;
-  border-radius: 5px;
-  letter-spacing: 0.6px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.28);
+  letter-spacing: -0.4px;
 }
+.brand-badge img { margin: -4px -14px; }
 .brand-title { font-weight: 700; font-size: 14px; letter-spacing: 0.2px; }
 .brand-sub { font-size: 11px; color: #b9d1f4; font-family: var(--mono); }
 
@@ -396,7 +418,10 @@ table.data-table tr.clickable { cursor: pointer; }
   <div class="window">
     <div class="titlebar">
       <div class="brand">
-        <span class="brand-badge">GAUDI2-Z</span>
+        <span class="brand-badge">
+          <img src="data:image/png;base64,__LOGO__" width="72" height="48" alt="" />
+          Gaudi2-Z
+        </span>
         <div>
           <div class="brand-title">Intel / Habana Gaudi 2 Hardware &amp; Binning Inspector</div>
           <div class="brand-sub" id="host-meta">Loading…</div>
@@ -1391,6 +1416,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn logo_encoding_handles_partial_chunks() {
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foo"), "Zm9v");
+    }
+
+    #[test]
     fn html_contains_initial_json_and_live_mode_flag() {
         let host = HostSnapshot {
             hostname: "test-host".into(),
@@ -1403,5 +1435,9 @@ mod tests {
         assert!(static_html.contains("\"hostname\": \"test-host\""));
         let live_html = render_cpuz_html(&host, true);
         assert!(live_html.contains("const LIVE_MODE = true;"));
+        for page in [live_html, static_html] {
+            assert!(page.contains(r#"rel="icon" type="image/png" href="data:image/png;base64,iVBOR"#));
+            assert!(page.contains(r#"<img src="data:image/png;base64,iVBOR"#));
+        }
     }
 }

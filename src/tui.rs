@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use crate::discover::{BootCache, collect_host_snapshot_with_cache};
 use crate::model::HostSnapshot;
-use crate::render_text::{Palette, Tab, render_tab_lines};
+use crate::render_text::{ASCII_LOGO, Palette, Tab, render_tab_lines};
 
 const STDIN_FD: i32 = 0;
 const STDOUT_FD: i32 = 1;
 const TCSANOW: i32 = 0;
+const ISIG: u32 = 0x0001;
 const ICANON: u32 = 0x0002;
 const ECHO: u32 = 0x0008;
 const TIOCGWINSZ: usize = 0x5413;
@@ -82,7 +83,7 @@ impl RawTermGuard {
             return Err(io::Error::last_os_error());
         }
         let mut raw = orig;
-        raw.c_lflag &= !(ICANON | ECHO);
+        raw.c_lflag &= !(ICANON | ECHO | ISIG);
         raw.c_cc[6] = 1; // VMIN
         raw.c_cc[5] = 0; // VTIME
         if unsafe { tcsetattr(STDIN_FD, TCSANOW, &raw) } != 0 {
@@ -150,7 +151,74 @@ fn read_key(timeout_ms: i32) -> Key {
             _ => Key::None,
         };
     }
+    // A paste starting with y must not count as a confirmation.
+    if n > 1 && matches!(buf[0], b'y' | b'Y') {
+        return Key::None;
+    }
     Key::Char(buf[0])
+}
+
+pub fn feedback_cli(host: &HostSnapshot) -> Result<(), &'static str> {
+    if !stdout_is_tty() {
+        return Err("--feedback requires interactive input and output");
+    }
+    let _guard = RawTermGuard::enter().map_err(|_| "Cannot open interactive terminal")?;
+    feedback_prompt(host, 0, true).map(|_| ())
+}
+
+fn feedback_prompt(
+    host: &HostSnapshot,
+    selected: usize,
+    manual: bool,
+) -> Result<bool, &'static str> {
+    use crate::feedback::{Preview, SENT, claim};
+
+    if !stdout_is_tty() {
+        return Ok(false);
+    }
+    let cards: Vec<_> = host.devices.iter().filter_map(Preview::from_card).collect();
+    if cards.is_empty() {
+        return if manual { Err("No supported Gaudi 2 card detected.") } else { Ok(false) };
+    }
+    let mut pos = cards.iter().position(|card| host.devices.get(selected)
+        .is_some_and(|d| d.index == card.index)).unwrap_or(0);
+    match claim(manual) {
+        Ok(true) => {}
+        _ if manual => return Err("Cannot save a private prompt marker. Nothing sent."),
+        _ => return Ok(false),
+    }
+    let mut out = io::stdout();
+    loop {
+        let card = &cards[pos];
+        let report = card.report;
+        let choice = if cards.len() > 1 { "    [ / ] Change card" } else { "" };
+        write!(out, "\x1b[2J\x1b[HShare one Gaudi 2 hardware report?\r\n\
+            Help the community learn how often spare cores are used.\r\n\
+            Only these three values go to gaudi2-z.stack-tech.net.\r\n\r\n\
+            Board model          {}\r\n\
+            TPC spare in use     {}\r\n\
+            Decoder spare in use {}\r\n\r\n\
+            No serial numbers, hostnames or raw fuse data.\r\n\
+            Cloudflare sees your IP. We store grouped counts only.\r\n\
+            Selected card #{} (local only){}\r\n\
+            Send once? [y/N]  Enter or Esc declines. We won't ask again. ",
+            report.model, report.tpc, report.decoder, card.index, choice)
+        .and_then(|_| out.flush()).map_err(|_| "Cannot show report. Nothing sent.")?;
+        match read_key(120_000) {
+            Key::Char(b'[') => pos = (pos + cards.len() - 1) % cards.len(),
+            Key::Char(b']') => pos = (pos + 1) % cards.len(),
+            Key::Char(b'q' | b'Q' | 3) => return Ok(true),
+            Key::Char(b'y' | b'Y') => {
+                let _ = write!(out, "\r\nSending once...").and_then(|_| out.flush());
+                let result = card.clone().send_once();
+                let msg = result.err().unwrap_or(SENT);
+                let _ = write!(out, "\r\n{msg}  Press any key.").and_then(|_| out.flush());
+                read_key(5_000);
+                return result.map(|_| false);
+            }
+            _ => return Ok(false),
+        }
+    }
 }
 
 pub fn run_tui(
@@ -161,6 +229,9 @@ pub fn run_tui(
     color: bool,
 ) -> io::Result<()> {
     let _guard = RawTermGuard::enter()?;
+    if feedback_prompt(&host, 0, false).unwrap_or(false) {
+        return Ok(());
+    }
     let mut dev_idx: usize = 0;
     let mut tab = initial_tab.unwrap_or(if host.devices.len() > 1 {
         Tab::Fleet
@@ -206,6 +277,11 @@ pub fn run_tui(
 
         match read_key(200) {
             Key::Char(b'q') | Key::Char(b'Q') | Key::Char(3) => break,
+            Key::Char(b'f') => match feedback_prompt(&host, dev_idx, true) {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(msg) => status_msg = msg.to_owned(),
+            },
             Key::Char(b'0') => {
                 tab = Tab::Fleet;
                 scroll = 0;
@@ -309,7 +385,16 @@ fn draw_frame(
     // Home cursor + clear to end
     out.push_str("\x1b[H");
 
+    // Fit the mark beside the existing header so it never costs a telemetry row.
+    let width = cols - ASCII_LOGO[0].len();
+    let logo = |out: &mut String, row: usize| {
+        out.push_str(p.bcyan());
+        out.push_str(ASCII_LOGO[row]);
+        out.push_str(p.reset());
+    };
+
     // Line 1: Titlebar
+    logo(&mut out, 0);
     let auto_tag = if auto_refresh { "AUTO:2s" } else { "MANUAL" };
     let title = format!(
         " GAUDI2-Z v{}  |  Host: {}  |  Units: {}  |  {}  |  {}",
@@ -322,24 +407,34 @@ fn draw_frame(
     if color {
         out.push_str("\x1b[1;37;44m");
     }
-    out.push_str(&pad_or_trunc(&title, cols));
+    out.push_str(&pad_or_trunc(&title, width));
     out.push_str(p.reset());
     out.push_str("\x1b[K\r\n");
 
     // Line 2: Multi-unit card strip
+    logo(&mut out, 1);
     out.push_str(" Cards: ");
+    let space = width - " Cards: ".len();
+    let tags: Vec<_> = host.devices.iter()
+        .map(|d| format!(" #{} {} ({}) ", d.index, d.card_name, d.pci_bdf))
+        .collect();
     if host.devices.is_empty() {
         out.push_str("(none)");
+    } else if tags.iter().map(|tag| tag.len() + 1).sum::<usize>() + 2 > space {
+        let summary = match tags.get(dev_idx) {
+            Some(tag) if active_tab != Tab::Fleet => format!("{}/{} {tag}", dev_idx + 1, tags.len()),
+            _ => format!("{} units", tags.len()),
+        };
+        out.push_str(&pad_or_trunc(&summary, space));
     } else {
-        for (i, d) in host.devices.iter().enumerate() {
-            let tag = format!(" #{} {} ({}) ", d.index, d.card_name, d.pci_bdf);
+        for (i, tag) in tags.iter().enumerate() {
             if i == dev_idx && active_tab != Tab::Fleet {
                 if color {
                     out.push_str("\x1b[1;30;46m");
                 } else {
                     out.push('[');
                 }
-                out.push_str(&tag);
+                out.push_str(tag);
                 if color {
                     out.push_str(p.reset());
                 } else {
@@ -347,7 +442,7 @@ fn draw_frame(
                 }
             } else {
                 out.push_str(p.dim());
-                out.push_str(&tag);
+                out.push_str(tag);
                 out.push_str(p.reset());
             }
             out.push(' ');
@@ -356,14 +451,23 @@ fn draw_frame(
     out.push_str("\x1b[K\r\n");
 
     // Line 3: CPU-Z Tab strip
-    out.push(' ');
+    logo(&mut out, 2);
+    let full_width = Tab::ALL.iter().map(|t| 4 + t.label().len()).sum::<usize>();
+    let padding = if width >= full_width + Tab::ALL.len() { " " } else { "" };
     for &t in &Tab::ALL {
-        let label = format!(" [{}]{} ", t.key(), t.label());
+        let prefix = if !color && t == active_tab { '*' } else { ' ' };
+        let label = if width >= full_width {
+            format!("{prefix}[{}]{}{padding}", t.key(), t.label())
+        } else if width >= 7 * Tab::ALL.len() {
+            format!("{prefix}[{}]{:.3}", t.key(), t.label())
+        } else if t == active_tab {
+            format!("{prefix}[{}]{} ", t.key(), t.label())
+        } else {
+            continue;
+        };
         if t == active_tab {
             if color {
                 out.push_str("\x1b[1;37;44m");
-            } else {
-                out.push('*');
             }
             out.push_str(&label);
             out.push_str(p.reset());
@@ -397,7 +501,7 @@ fn draw_frame(
     };
     let footer = if status_msg.is_empty() {
         format!(
-            " 0-9/←→:Tab  [/]:Card  ↑↓/PgUpDn:Scroll ({pct})  r:Refresh  a:Auto(2s)  q:Quit"
+            " 0-9/←→:Tab  [/]:Card  ↑↓/PgUpDn:Scroll ({pct})  f:Feedback  r:Refresh  a:Auto  q:Quit"
         )
     } else {
         format!(" {status_msg}   ({pct})")

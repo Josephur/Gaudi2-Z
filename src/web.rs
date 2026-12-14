@@ -1,12 +1,13 @@
 //! Built-in zero-dependency HTTP/1.1 server for the live CPU-Z web interface (`--web`).
 
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
 use crate::discover::{BootCache, collect_host_snapshot_with_cache};
+use crate::feedback_web::{Feedback, Headers};
 use crate::json::serialize_host_snapshot;
 use crate::render_html::render_cpuz_html;
 
@@ -19,14 +20,22 @@ pub fn serve_web(bind_addr: &str, device_filter: Option<String>) -> io::Result<(
 
     let filter = Arc::new(device_filter);
     let cache = Arc::new(BootCache::new());
+    let feedback = Arc::new(Feedback::default());
     for incoming in listener.incoming() {
         let Ok(stream) = incoming else {
             continue;
         };
         let filter_cloned = Arc::clone(&filter);
         let cache_cloned = Arc::clone(&cache);
+        let feedback = Arc::clone(&feedback);
         thread::spawn(move || {
-            let _ = handle_client(stream, filter_cloned.as_deref(), &cache_cloned);
+            let _ = handle_client(
+                stream,
+                actual,
+                filter_cloned.as_deref(),
+                &cache_cloned,
+                &feedback,
+            );
         });
     }
     Ok(())
@@ -34,30 +43,47 @@ pub fn serve_web(bind_addr: &str, device_filter: Option<String>) -> io::Result<(
 
 fn handle_client(
     mut stream: TcpStream,
+    listener: std::net::SocketAddr,
     device_filter: Option<&str>,
     cache: &BootCache,
+    feedback: &Feedback,
 ) -> io::Result<()> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
 
-    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut reader = BufReader::new(stream.try_clone()?).take(64 * 1024);
     let mut req_line = String::new();
     if reader.read_line(&mut req_line)? == 0 {
         return Ok(());
     }
-    // Drain request headers cleanly up to empty line.
-    let mut header_line = String::new();
-    for _ in 0..64 {
-        header_line.clear();
+    let mut lines = Vec::new();
+    loop {
+        let mut header_line = String::new();
         let n = reader.read_line(&mut header_line)?;
-        if n == 0 || header_line == "\r\n" || header_line == "\n" {
+        if n == 0 || lines.len() >= 64 {
+            return Ok(());
+        }
+        if header_line == "\r\n" || header_line == "\n" {
             break;
         }
+        lines.push(header_line);
     }
-
+    let headers = Headers::parse(listener, &lines);
     let mut parts = req_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let raw_target = parts.next().unwrap_or("/");
+    if method == "POST" && raw_target.starts_with("/api/feedback/") {
+        let (status, body) = headers
+            .and_then(|h| feedback.action(h, &raw_target["/api/feedback/".len()..]))
+            .unwrap_or_else(|| ("403 Forbidden", "{}".to_string()));
+        return write_response(
+            &mut stream,
+            status,
+            "application/json",
+            body.as_bytes(),
+            false,
+        );
+    }
     if method != "GET" && method != "HEAD" {
         return write_response(
             &mut stream,
@@ -82,7 +108,10 @@ fn handle_client(
         .or(device_filter);
 
     let force_full = query
-        .map(|q| q.split('&').any(|pair| pair == "full=1" || pair == "full=true"))
+        .map(|q| {
+            q.split('&')
+                .any(|pair| pair == "full=1" || pair == "full=true")
+        })
         .unwrap_or(false);
     if force_full {
         cache.clear();
@@ -91,7 +120,12 @@ fn handle_client(
     match path {
         "/" | "/index.html" => {
             let snap = collect_host_snapshot_with_cache(req_filter, Some(cache));
-            let html = render_cpuz_html(&snap, true);
+            let mut html = render_cpuz_html(&snap, true);
+            if method == "GET" {
+                if let Some(headers) = headers {
+                    feedback.attach(&mut html, headers.host, &snap);
+                }
+            }
             write_response(
                 &mut stream,
                 "200 OK",
