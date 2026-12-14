@@ -123,6 +123,15 @@ def sanitize_snapshot(
                 forbidden.append(fuse)
             dev["fuse_version"] = "01P0-HL2080A0-15-SAMPLE-00-00-00"
 
+        # Firmware properties can repeat the same identifiers under other keys.
+        for entry in (dev.get("firmware") or {}).get("fdt_versions") or []:
+            value = entry.get("value")
+            if isinstance(value, str):
+                for secret in forbidden:
+                    if len(secret) >= 4:
+                        value = value.replace(secret, "REDACTED")
+                entry["value"] = value
+
     return out, [s for s in forbidden if len(s) >= 4]
 
 
@@ -226,6 +235,8 @@ def capture_tui_ansi(
         env = os.environ.copy()
         env.pop("NO_COLOR", None)
         env["TERM"] = "xterm-256color"
+        # A screenshot must never consume the operator's one-time question.
+        env["XDG_STATE_HOME"] = os.devnull
 
         proc = subprocess.Popen(
             [str(binary), "--tui", "--tab", tab],
