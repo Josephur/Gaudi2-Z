@@ -123,7 +123,7 @@ fn handle_client(
             let mut html = render_cpuz_html(&snap, true);
             if method == "GET" {
                 if let Some(headers) = headers {
-                    feedback.attach(&mut html, headers.host, &snap);
+                    feedback.attach(&mut html, headers.host, &snap, req_filter, Some(cache));
                 }
             }
             write_response(

@@ -59,7 +59,7 @@ fn print_help() {
          \x20                        sensors, eeprom, firmware, pcie, health\n\
          \x20 --json                 Output complete machine-readable JSON for all selected units\n\
          \x20 --html [FILE]          Write standalone CPU-Z HTML report (stdout if FILE omitted)\n\
-         \x20 --feedback             Preview one optional hardware report (TTY only)\n\
+         \x20 --feedback             Preview the optional hardware report for all cards (TTY only)\n\
          \x20                        Sharing is off by default. Confirm to send once via curl.\n\
          \x20 --web                  Launch built-in live CPU-Z web interface\n\
          \x20 --bind <HOST:PORT>     Web server bind address (default: 127.0.0.1:8085)\n\
@@ -188,7 +188,7 @@ fn main() -> ExitCode {
 
     match opts.mode {
         Mode::Feedback => {
-            if let Err(msg) = tui::feedback_cli(&snapshot) {
+            if let Err(msg) = tui::feedback_cli(&snapshot, opts.device_filter.as_deref()) {
                 eprintln!("error: {msg}");
                 return ExitCode::FAILURE;
             }

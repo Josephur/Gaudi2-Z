@@ -1,6 +1,7 @@
-//! Optional single-card report. Only the three allowlisted values cross the network.
-use crate::discover::collect_host_snapshot_with_cache;
-use crate::model::DeviceSnapshot;
+//! Optional hardware report covering every supported card on the host.
+//! Only the three allowlisted values per card cross the network.
+use crate::discover::{BootCache, collect_host_snapshot_with_cache};
+use crate::model::{DeviceSnapshot, HostSnapshot};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -8,9 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 pub const URL: &str = "https://gaudi2-z.stack-tech.net/api/v1/reports";
-pub const CHANGED: &str = "Card or report changed. Nothing sent.";
+pub const CHANGED: &str = "Cards or reports changed. Nothing sent.";
 pub const FAILED: &str = "Could not confirm receipt. No automatic retry.";
-pub const SENT: &str = "Report sent. Sharing stays off.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -76,14 +76,62 @@ impl Preview {
             fuse: card.fuse_version.clone(),
         })
     }
+}
 
-    pub fn send_once(self) -> Result<(), &'static str> {
-        let fresh = collect_host_snapshot_with_cache(Some(&self.index.to_string()), None);
-        if fresh.devices.len() != 1 || Self::from_card(&fresh.devices[0]).as_ref() != Some(&self) {
-            return Err(CHANGED);
+/// Every supported card on the host. One report always covers all of them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Batch(pub Vec<Preview>);
+
+impl Batch {
+    pub fn from_host(host: &HostSnapshot) -> Option<Self> {
+        let cards: Vec<_> = host.devices.iter().filter_map(Preview::from_card).collect();
+        (!cards.is_empty()).then_some(Self(cards))
+    }
+
+    /// Reuse a view's snapshot only when no device filter narrowed it.
+    pub fn for_view(
+        host: &HostSnapshot,
+        filter: Option<&str>,
+        cache: Option<&BootCache>,
+    ) -> Option<Self> {
+        match filter {
+            None | Some("all") => Self::from_host(host),
+            Some(_) => Self::from_host(&collect_host_snapshot_with_cache(None, cache)),
         }
-        let mut curl = Command::new("/usr/bin/curl");
-        send(&mut curl, self.report)
+    }
+
+    pub fn json(&self) -> String {
+        let cards: Vec<_> = self
+            .0
+            .iter()
+            .map(|c| format!(r#"{{"index":{},"report":{}}}"#, c.index, c.report.json()))
+            .collect();
+        format!("[{}]", cards.join(","))
+    }
+
+    /// Re-read every card, then send one report per card. Stops at the first
+    /// failure, without retrying, and says how many were confirmed.
+    pub fn send_once(self) -> Result<String, String> {
+        let fresh = collect_host_snapshot_with_cache(None, None);
+        if Self::from_host(&fresh).as_ref() != Some(&self) {
+            return Err(CHANGED.into());
+        }
+        self.send_with(|| Command::new("/usr/bin/curl"))
+    }
+
+    fn send_with(self, mut curl: impl FnMut() -> Command) -> Result<String, String> {
+        let total = self.0.len();
+        for (sent, card) in self.0.into_iter().enumerate() {
+            if let Err(msg) = send(&mut curl(), card.report) {
+                return Err(if sent == 0 {
+                    msg.into()
+                } else {
+                    format!("Sent {sent} of {total} reports. {FAILED}")
+                });
+            }
+        }
+        let plural = if total == 1 { "" } else { "s" };
+        Ok(format!("Sent {total} report{plural}. Sharing stays off."))
     }
 }
 
@@ -243,6 +291,49 @@ mod tests {
         let after = Preview::from_card(&d).unwrap();
         assert_eq!(before.report, after.report);
         assert!(before != after);
+    }
+
+    fn host(n: u32) -> HostSnapshot {
+        let mut host = HostSnapshot::default();
+        for index in 0..n {
+            let mut d = card();
+            d.index = index;
+            host.devices.push(d);
+        }
+        host.devices.push(DeviceSnapshot::default());
+        host
+    }
+
+    #[test]
+    fn batch_covers_every_supported_card() {
+        assert!(Batch::from_host(&HostSnapshot::default()).is_none());
+        let batch = Batch::from_host(&host(8)).unwrap();
+        assert_eq!(batch.0.len(), 8);
+        assert!(batch.json().starts_with(r#"[{"index":0,"report":{"model":"HL-225B""#));
+        assert!(!batch.json().contains("SECRET"));
+        assert!(Batch::from_host(&host(7)) != Some(batch));
+    }
+
+    #[test]
+    fn batch_sends_each_card_and_reports_partial_failure() {
+        let ok = || {
+            let mut c = Command::new("/bin/sh");
+            c.args(["-c", "cat >/dev/null; printf 204"]);
+            c
+        };
+        let batch = Batch::from_host(&host(8)).unwrap();
+        assert_eq!(batch.clone().send_with(ok), Ok("Sent 8 reports. Sharing stays off.".into()));
+        let mut calls = 0;
+        let flaky = || {
+            calls += 1;
+            if calls <= 3 { ok() } else { Command::new("/does-not-exist") }
+        };
+        assert_eq!(
+            batch.clone().send_with(flaky),
+            Err(format!("Sent 3 of 8 reports. {FAILED}"))
+        );
+        let one = Batch::from_host(&host(1)).unwrap();
+        assert_eq!(one.send_with(ok), Ok("Sent 1 report. Sharing stays off.".into()));
     }
 
     #[test]

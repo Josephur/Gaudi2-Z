@@ -3,24 +3,24 @@
   border-radius:10px; padding:20px; box-shadow:0 18px 60px #0008; font-size:14px; }
 #feedback::backdrop { background:#0009; }
 #feedback h2 { margin:0 0 10px; font-size:20px; line-height:1.2; }
-#feedback dl { background:var(--field-bg); border:1px solid var(--border); padding:12px; border-radius:6px;
-  display:grid; grid-template-columns:1fr auto; gap:5px; }
-#feedback dd { margin:0; color:var(--accent-hi); font:600 14px var(--mono); }
+#feedback .cards { background:var(--field-bg); border:1px solid var(--border); padding:8px 12px; border-radius:6px;
+  max-height:45vh; overflow:auto; }
+#feedback table { width:100%; border-collapse:collapse; }
+#feedback th { text-align:left; font-weight:400; color:var(--muted); padding:4px 8px 4px 0; }
+#feedback td { color:var(--accent-hi); font:600 14px var(--mono); padding:4px 8px 4px 0; }
 #feedback form { display:flex; gap:12px; margin-top:16px; }
-#feedback button, #feedback select { padding:9px; flex:1; background:var(--panel2);
+#feedback button { padding:9px; flex:1; background:var(--panel2);
   color:var(--text); border:1px solid var(--border-hi); border-radius:5px; cursor:pointer; }
-#feedback button:focus, #feedback select:focus { outline:2px solid var(--accent-hi); }
+#feedback button:focus { outline:2px solid var(--accent-hi); }
 </style>
 <dialog id="feedback" aria-labelledby="feedback-title">
-  <h2 id="feedback-title">Share one Gaudi 2 hardware report?</h2>
-  <p>Help the community learn how often spare cores are used. Only these three values go to <strong>gaudi2-z.stack-tech.net</strong>.</p>
-  <label>Selected card (local only) <select></select></label>
-  <dl>
-    <dt>Board model</dt><dd></dd>
-    <dt>TPC spare in use</dt><dd></dd>
-    <dt>Decoder spare in use</dt><dd></dd>
-  </dl>
-  <small>No serial numbers, hostnames or raw fuse data. Cloudflare sees your IP during delivery. We store grouped counts only. Sharing stays off and we won’t ask again.</small>
+  <h2 id="feedback-title">Share Gaudi 2 hardware reports?</h2>
+  <p>Help the community learn how often spare cores are used. Only these three values for <span id="feedback-scope">each card</span> go to <strong>gaudi2-z.stack-tech.net</strong>.</p>
+  <div class="cards"><table>
+    <thead><tr><th scope="col">Card</th><th scope="col">Board model</th><th scope="col">TPC spare in use</th><th scope="col">Decoder spare in use</th></tr></thead>
+    <tbody></tbody>
+  </table></div>
+  <small>No serial numbers, hostnames or raw fuse data. Card numbers stay local. Cloudflare sees your IP during delivery. We store grouped counts only. Sharing stays off and we won’t ask again.</small>
   <form method="dialog">
     <button autofocus value="decline">No thanks</button>
     <button value="send">Send once</button>
@@ -30,8 +30,7 @@
 (() => {
   if (window.top !== window) return;
   const dialog = document.getElementById("feedback");
-  const select = dialog.querySelector("select");
-  const fields = dialog.querySelectorAll("dd");
+  const rows = dialog.querySelector("tbody");
   const button = document.createElement("button");
   button.textContent = "Feedback";
   document.querySelector(".toolbar").append(button);
@@ -49,18 +48,20 @@
       }
       if (!response.ok) throw new Error();
       const cards = await response.json();
-      const devices = JSON.parse(document.getElementById("gaudi2z-initial-data").textContent).devices;
-      const active = devices[Number(document.getElementById("dev-select").value)]?.index;
+      rows.replaceChildren();
       for (const {index, report} of cards) {
-        select.add(new Option("#" + index + " " + report.model, String(index), false, index === active));
+        const row = rows.insertRow();
+        for (const value of ["#" + index, report.model, report.tpc_spare_in_use, report.decoder_spare_in_use]) {
+          row.insertCell().textContent = value;
+        }
       }
-      select.onchange = () => {
-        const r = cards[select.selectedIndex].report;
-        fields[0].textContent = r.model;
-        fields[1].textContent = r.tpc_spare_in_use;
-        fields[2].textContent = r.decoder_spare_in_use;
-      };
-      select.onchange();
+      if (cards.length > 1) {
+        document.getElementById("feedback-title").textContent = "Share Gaudi 2 hardware reports for all " + cards.length + " cards?";
+        document.getElementById("feedback-scope").textContent = "each of the " + cards.length + " cards";
+      } else {
+        document.getElementById("feedback-title").textContent = "Share a Gaudi 2 hardware report?";
+        document.getElementById("feedback-scope").textContent = "this card";
+      }
       const timeout = setTimeout(() => dialog.close("decline"), 120000);
       dialog.onclose = async () => {
         clearTimeout(timeout);
@@ -70,7 +71,7 @@
           return;
         }
         try {
-          const response = await request("send/" + select.value);
+          const response = await request("send");
           const result = await response.json();
           alert(result.message || "Report expired. Nothing sent.");
         } catch {

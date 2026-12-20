@@ -1,5 +1,6 @@
 //! Loopback-only feedback actions. The browser never supplies report data.
-use crate::feedback::{self, Preview};
+use crate::discover::BootCache;
+use crate::feedback::{self, Batch};
 use crate::model::HostSnapshot;
 use std::fs::File;
 use std::io::Read;
@@ -49,7 +50,7 @@ impl<'a> Headers<'a> {
 struct Session {
     host: String,
     token: String,
-    cards: Vec<Preview>,
+    cards: Batch,
     opened: Option<Instant>,
 }
 
@@ -57,15 +58,17 @@ struct Session {
 pub struct Feedback(Mutex<Vec<Session>>);
 
 impl Feedback {
-    pub fn attach(&self, html: &mut String, host: &str, snapshot: &HostSnapshot) {
-        let cards: Vec<_> = snapshot
-            .devices
-            .iter()
-            .filter_map(Preview::from_card)
-            .collect();
-        if cards.is_empty() {
+    pub fn attach(
+        &self,
+        html: &mut String,
+        host: &str,
+        snapshot: &HostSnapshot,
+        filter: Option<&str>,
+        cache: Option<&BootCache>,
+    ) {
+        let Some(cards) = Batch::for_view(snapshot, filter, cache) else {
             return;
-        }
+        };
         let mut random = [0_u8; 16];
         if File::open("/dev/urandom")
             .and_then(|mut f| f.read_exact(&mut random))
@@ -109,19 +112,8 @@ impl Feedback {
             if !feedback::claim(action == "manual").ok()? {
                 return Some(("204 No Content", String::new()));
             }
-            let cards: Vec<_> = page
-                .cards
-                .iter()
-                .map(|card| {
-                    format!(
-                        r#"{{"index":{},"report":{}}}"#,
-                        card.index,
-                        card.report.json()
-                    )
-                })
-                .collect();
             page.opened = Some(Instant::now());
-            return Some(("200 OK", format!("[{}]", cards.join(","))));
+            return Some(("200 OK", page.cards.json()));
         }
         let page = pages.remove(i);
         drop(pages);
@@ -131,10 +123,11 @@ impl Feedback {
         if page.opened?.elapsed() >= Duration::from_secs(120) {
             return None;
         }
-        let index: u32 = action.strip_prefix("send/")?.parse().ok()?;
-        let card = page.cards.into_iter().find(|c| c.index == index)?;
-        let (status, message) = match card.send_once() {
-            Ok(()) => ("200 OK", feedback::SENT),
+        if action != "send" {
+            return None;
+        }
+        let (status, message) = match page.cards.send_once() {
+            Ok(msg) => ("200 OK", msg),
             Err(msg) => ("502 Bad Gateway", msg),
         };
         Some((status, format!(r#"{{"message":"{message}"}}"#)))
@@ -170,7 +163,7 @@ mod tests {
         let feedback = Feedback::default();
         let mut snapshot = HostSnapshot::default();
         let mut html = String::from("<body></body>");
-        feedback.attach(&mut html, "localhost", &snapshot);
+        feedback.attach(&mut html, "localhost", &snapshot, None, None);
         assert!(!html.contains("feedback"));
         snapshot.devices.push(DeviceSnapshot {
             vendor_id: 0x1da3,
@@ -179,7 +172,7 @@ mod tests {
             ..Default::default()
         });
         for opened in [None, Some(Instant::now() - Duration::from_secs(121))] {
-            feedback.attach(&mut html, "localhost", &snapshot);
+            feedback.attach(&mut html, "localhost", &snapshot, None, None);
             let token = {
                 let mut sessions = feedback.0.lock().unwrap();
                 sessions[0].opened = opened;
@@ -190,7 +183,7 @@ mod tests {
                 origin: "http://localhost",
                 token: &token,
             };
-            assert!(feedback.action(headers(), "send/0").is_none());
+            assert!(feedback.action(headers(), "send").is_none());
             assert!(feedback.action(headers(), "cancel").is_none());
         }
     }
