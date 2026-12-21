@@ -113,7 +113,7 @@ jobs:
           ### Inspector highlights
 
           - The live Web UI and offline HTML report share an embedded cyan Z. Interactive terminal views use a compact ASCII version.
-          - Hardware reporting is **off by default**. A single prompt is shared by the TUI and local Web UI. Preview the exact board model and two spare-use flags before deciding.
+          - Hardware reporting is **off by default**. A single prompt is shared by the TUI and local Web UI. It now covers **every supported card on the host**: preview each card's board model and two spare-use flags, then send one report per card at once.
           - Use \`--feedback\` to open the preview manually. Only a confirmed send needs \`/usr/bin/curl\`. There is no background collection or automatic retry.
 
           ### Downloads

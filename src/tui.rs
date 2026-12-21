@@ -158,66 +158,66 @@ fn read_key(timeout_ms: i32) -> Key {
     Key::Char(buf[0])
 }
 
-pub fn feedback_cli(host: &HostSnapshot) -> Result<(), &'static str> {
+pub fn feedback_cli(host: &HostSnapshot, filter: Option<&str>) -> Result<(), String> {
     if !stdout_is_tty() {
-        return Err("--feedback requires interactive input and output");
+        return Err("--feedback requires interactive input and output".into());
     }
-    let _guard = RawTermGuard::enter().map_err(|_| "Cannot open interactive terminal")?;
-    feedback_prompt(host, 0, true).map(|_| ())
+    let _guard = RawTermGuard::enter().map_err(|_| "Cannot open interactive terminal".to_owned())?;
+    feedback_prompt(host, filter, None, true).map(|_| ())
 }
 
 fn feedback_prompt(
     host: &HostSnapshot,
-    selected: usize,
+    filter: Option<&str>,
+    cache: Option<&BootCache>,
     manual: bool,
-) -> Result<bool, &'static str> {
-    use crate::feedback::{Preview, SENT, claim};
+) -> Result<bool, String> {
+    use crate::feedback::{Batch, claim};
 
     if !stdout_is_tty() {
         return Ok(false);
     }
-    let cards: Vec<_> = host.devices.iter().filter_map(Preview::from_card).collect();
-    if cards.is_empty() {
-        return if manual { Err("No supported Gaudi 2 card detected.") } else { Ok(false) };
-    }
-    let mut pos = cards.iter().position(|card| host.devices.get(selected)
-        .is_some_and(|d| d.index == card.index)).unwrap_or(0);
+    let Some(batch) = Batch::for_view(host, filter, cache) else {
+        return if manual { Err("No supported Gaudi 2 card detected.".into()) } else { Ok(false) };
+    };
     match claim(manual) {
         Ok(true) => {}
-        _ if manual => return Err("Cannot save a private prompt marker. Nothing sent."),
+        _ if manual => return Err("Cannot save a private prompt marker. Nothing sent.".into()),
         _ => return Ok(false),
     }
+    let n = batch.0.len();
+    let (title, scope) = if n == 1 {
+        ("Share a Gaudi 2 hardware report?".to_owned(), "this card".to_owned())
+    } else {
+        (format!("Share Gaudi 2 hardware reports for all {n} cards?"), format!("each of the {n} cards"))
+    };
+    let mut text = format!("\x1b[2J\x1b[H{title}\r\n\
+        Help the community learn how often spare cores are used.\r\n\
+        Only these three values for {scope} go to gaudi2-z.stack-tech.net.\r\n\r\n\
+        Card  Board model  TPC spare in use  Decoder spare in use\r\n");
+    for card in &batch.0 {
+        let r = card.report;
+        text += &format!("#{:<4} {:<12} {:<17} {}\r\n", card.index, r.model, r.tpc, r.decoder);
+    }
+    text += "\r\nNo serial numbers, hostnames or raw fuse data. Card numbers stay local.\r\n\
+        Cloudflare sees your IP. We store grouped counts only.\r\n\
+        Send once? [y/N]  Enter or Esc declines. We won't ask again. ";
     let mut out = io::stdout();
-    loop {
-        let card = &cards[pos];
-        let report = card.report;
-        let choice = if cards.len() > 1 { "    [ / ] Change card" } else { "" };
-        write!(out, "\x1b[2J\x1b[HShare one Gaudi 2 hardware report?\r\n\
-            Help the community learn how often spare cores are used.\r\n\
-            Only these three values go to gaudi2-z.stack-tech.net.\r\n\r\n\
-            Board model          {}\r\n\
-            TPC spare in use     {}\r\n\
-            Decoder spare in use {}\r\n\r\n\
-            No serial numbers, hostnames or raw fuse data.\r\n\
-            Cloudflare sees your IP. We store grouped counts only.\r\n\
-            Selected card #{} (local only){}\r\n\
-            Send once? [y/N]  Enter or Esc declines. We won't ask again. ",
-            report.model, report.tpc, report.decoder, card.index, choice)
-        .and_then(|_| out.flush()).map_err(|_| "Cannot show report. Nothing sent.")?;
-        match read_key(120_000) {
-            Key::Char(b'[') => pos = (pos + cards.len() - 1) % cards.len(),
-            Key::Char(b']') => pos = (pos + 1) % cards.len(),
-            Key::Char(b'q' | b'Q' | 3) => return Ok(true),
-            Key::Char(b'y' | b'Y') => {
-                let _ = write!(out, "\r\nSending once...").and_then(|_| out.flush());
-                let result = card.clone().send_once();
-                let msg = result.err().unwrap_or(SENT);
-                let _ = write!(out, "\r\n{msg}  Press any key.").and_then(|_| out.flush());
-                read_key(5_000);
-                return result.map(|_| false);
-            }
-            _ => return Ok(false),
+    write!(out, "{text}").and_then(|_| out.flush())
+        .map_err(|_| "Cannot show report. Nothing sent.".to_owned())?;
+    match read_key(120_000) {
+        Key::Char(b'q' | b'Q' | 3) => Ok(true),
+        Key::Char(b'y' | b'Y') => {
+            let _ = write!(out, "\r\nSending once...").and_then(|_| out.flush());
+            let result = batch.send_once();
+            let msg = match &result {
+                Ok(msg) | Err(msg) => msg.clone(),
+            };
+            let _ = write!(out, "\r\n{msg}  Press any key.").and_then(|_| out.flush());
+            read_key(5_000);
+            result.map(|_| false)
         }
+        _ => Ok(false),
     }
 }
 
@@ -229,7 +229,7 @@ pub fn run_tui(
     color: bool,
 ) -> io::Result<()> {
     let _guard = RawTermGuard::enter()?;
-    if feedback_prompt(&host, 0, false).unwrap_or(false) {
+    if feedback_prompt(&host, device_filter, Some(&cache), false).unwrap_or(false) {
         return Ok(());
     }
     let mut dev_idx: usize = 0;
@@ -277,10 +277,10 @@ pub fn run_tui(
 
         match read_key(200) {
             Key::Char(b'q') | Key::Char(b'Q') | Key::Char(3) => break,
-            Key::Char(b'f') => match feedback_prompt(&host, dev_idx, true) {
+            Key::Char(b'f') => match feedback_prompt(&host, device_filter, Some(&cache), true) {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(msg) => status_msg = msg.to_owned(),
+                Err(msg) => status_msg = msg,
             },
             Key::Char(b'0') => {
                 tab = Tab::Fleet;
