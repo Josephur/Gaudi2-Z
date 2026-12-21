@@ -30,21 +30,21 @@ try {
             PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         ]);
         $db->exec('PRAGMA query_only = ON');
-        // Show exact counts for every model with at least one yes/no answer,
-        // even before the five-per-outcome publishing threshold is reached.
+        // Show exact counts for every reported model, however few there are.
         $rows = $db->query(<<<'SQL'
             SELECT model, metric,
                    SUM(CASE WHEN answer='yes' THEN n ELSE 0 END) AS yes_count,
-                   SUM(CASE WHEN answer='no'  THEN n ELSE 0 END) AS no_count
+                   SUM(CASE WHEN answer='no'  THEN n ELSE 0 END) AS no_count,
+                   SUM(CASE WHEN answer='unknown' THEN n ELSE 0 END) AS unknown_count
               FROM counts
-             WHERE answer IN ('yes','no')
              GROUP BY model, metric
              ORDER BY model, metric
             SQL);
         foreach ($rows as $row) {
             $model = $row['model'];
             $models[$model] ??= ['model' => $model, 'tpc' => null, 'vdec' => null];
-            $models[$model][$row['metric']] = ['yes' => (int) $row['yes_count'], 'no' => (int) $row['no_count']];
+            $models[$model][$row['metric']] = ['yes' => (int) $row['yes_count'], 'no' => (int) $row['no_count'],
+                'unknown' => (int) $row['unknown_count']];
         }
     }
     echo json_encode(['models' => array_values($models)], JSON_THROW_ON_ERROR);

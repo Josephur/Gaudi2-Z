@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Community hardware data · Gaudi2-Z</title><meta name="description" content="Read grouped counts of voluntary Gaudi 2 hardware reports by board model."><link rel="icon" href="/assets/mark.png"><link rel="stylesheet" href="/style.css"><script src="/site.js" defer></script></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Community hardware data · Gaudi2-Z</title><meta name="description" content="See how many reported Gaudi 2 units are binned, then compare TPC and decoder spares by board model."><link rel="icon" href="/assets/mark.png"><link rel="stylesheet" href="/style.css?v=2"><script src="/site.js?v=2" defer></script></head>
 <body><header><a class="brand" href="/"><img src="/assets/mark.png" alt="">Gaudi2-Z</a>
 <nav><a href="/#features">Features</a><a href="/#screenshots">Screenshots</a><a href="/community.html">Community data</a><a href="https://github.com/Josephur/Gaudi2-Z">GitHub <!-- @license lucide-static v1.91.0 - ISC -->
 <svg aria-hidden="true"
@@ -18,11 +18,9 @@
   <path d="M7 17 17 7" />
 </svg>
 </a></nav></header>
-<main class="data"><h1>Community hardware data<span>.</span></h1>
-<p>How often does a spare replace a primary core? Compare voluntary reports by Gaudi 2 board model.</p>
-<div class="tabs"><button aria-pressed="true">TPC spare</button><button aria-pressed="false">Decoder spare</button></div>
-<section id="results" aria-live="polite"><p>Loading grouped counts…</p></section>
-<p class="note">These are exact counts from the reports received so far, which is still a small sample. Unknown states are excluded. A board can appear more than once, so these figures can’t establish a defect rate.</p>
+<main class="data"><h1>How many Gaudi 2 units are binned?</h1>
+<section id="results" aria-live="polite"><p>Loading reports…</p></section>
+<p class="note">A unit counts as binned when a spare TPC or video decoder has replaced a primary core. Reports don’t cover binned memory, matrix engines or other parts. These are voluntary reports and a small sample. A unit can be reported more than once, so these figures can’t establish a defect rate.</p>
 <h2>What gets shared?</h2>
 <p>Gaudi2-Z can send the board model and whether the TPC and video decoder spares are in use. You see the values before you decide. Sharing is off by default. Choosing <strong>Send once</strong> submits a single report and leaves sharing off.</p>
 <p>We store grouped counts only. The report excludes serial numbers, hostnames, fuse IDs and network addresses. Cloudflare sees your IP address during delivery. This page is read-only.</p>
